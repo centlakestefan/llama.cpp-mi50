@@ -328,6 +328,7 @@ static __global__ void moe_rowlane(
         // decode: one block per slot straight from ids (no expert sort / tile map), activation row slot / y_div
         const int slot = blockIdx.y;
         expert       = direct.ids[(slot / n_expert_used)*direct.s1 + slot % n_expert_used];
+        if (expert < 0) { return; } // a skipped slot (id -1), whole block: its dst row stays as zeroed by the caller
         col_beg      = slot / direct.y_div;
         col_tile_end = col_beg + 1;
         dslot        = slot;
@@ -698,6 +699,7 @@ static __global__ void moe_rowlane_glu(
     if (direct.ids) { // (see moe_rowlane)
         const int slot = blockIdx.y;
         expert = direct.ids[(slot / n_expert_used)*direct.s1 + slot % n_expert_used];
+        if (expert < 0) { return; } // a skipped slot (id -1), whole block: its dst row stays as zeroed by the caller
         col0   = slot / direct.y_div;
         ncols  = 1;
         dslot  = slot;
@@ -917,6 +919,7 @@ static __global__ void moe_coal_kq(
         const int64_t stride_col_y, const int n_expert_used, const int64_t s1_dst, const int64_t s2_dst, const moe_direct_t direct) {
     const int slot   = blockIdx.y;
     const int expert = direct.ids[(slot / n_expert_used)*direct.s1 + slot % n_expert_used];
+    if (expert < 0) { return; } // a skipped slot (id -1), whole block: its dst row stays as zeroed by the caller
     const block_q8_1 * y = vy + (int64_t) (slot / direct.y_div)*stride_col_y;
     const int sub = threadIdx.x % LPR; // LPR lanes per row
     const int row = blockIdx.x*(256/LPR) + threadIdx.x / LPR;
@@ -967,6 +970,7 @@ static __global__ void moe_coal_kq_ls(
     block_q8_1 * ys = (block_q8_1 *) ys_raw;
     const int slot   = blockIdx.y;
     const int expert = direct.ids[(slot / n_expert_used)*direct.s1 + slot % n_expert_used];
+    if (expert < 0) { return; } // a skipped slot (id -1), whole block: its dst row stays as zeroed by the caller
     const int nyb = ncols_x / QK8_1;
     const int sub = threadIdx.x % LPR;
     const int nit = (ncols_x / QK_K)*8;
@@ -1059,6 +1063,7 @@ static __global__ void moe_coal_kq_ls_dd(
         return;
     }
     const int expert = direct.ids[(blockIdx.y / n_expert_used)*direct.s1 + blockIdx.y % n_expert_used];
+    if (expert < 0) { return; } // a skipped slot (id -1), whole block: its dst row stays as zeroed by the caller
     const int nyb = ncols_x / QK8_1;
     const int rowi = nyb*(int) (sizeof(block_q8_1)/4); // ints per staged row
     for (int t = 0; t < m; ++t) {
@@ -1263,6 +1268,7 @@ static __global__ void moe_coal_iq(
 
     const int slot   = blockIdx.y;
     const int expert = direct.ids[(slot / n_expert_used)*direct.s1 + slot % n_expert_used];
+    if (expert < 0) { return; } // a skipped slot (id -1), whole block: its dst row stays as zeroed by the caller
     const int nyb    = ncols_x / QK8_1;
     const int sub    = threadIdx.x % LPR;
     if constexpr (X2) {
@@ -1425,6 +1431,7 @@ static __global__ void moe_coal_iq_flat(
         const int kk     = slot % n_expert_used;
         const int row    = (task % n_rg)*RPT + threadIdx.x / LPR;
         const int expert = direct.ids[tok*direct.s1 + kk];
+        if (expert < 0) { continue; } // a skipped slot (id -1): its dst row stays as zeroed by the caller
         const block_q8_1 * yt = ys + tok*nyb;
         if (row >= nrows_x) {
             continue; // whole lane groups; the loop has no barrier
@@ -1500,6 +1507,7 @@ static __global__ void moe_coal_q51_dd(
         return;
     }
     const int expert = direct.ids[(blockIdx.y / n_expert_used)*direct.s1 + blockIdx.y % n_expert_used];
+    if (expert < 0) { return; } // a skipped slot (id -1), whole block: its dst row stays as zeroed by the caller
     const int sub = threadIdx.x % LPR;
     const int row = blockIdx.x*(256/LPR) + threadIdx.x / LPR;
     if (row >= nrows_x) {
@@ -1556,6 +1564,7 @@ static __global__ void moe_coal_q51(
         const int64_t stride_col_y, const int n_expert_used, const int64_t s1_dst, const int64_t s2_dst, const moe_direct_t direct) {
     const int slot   = blockIdx.y;
     const int expert = direct.ids[(slot / n_expert_used)*direct.s1 + slot % n_expert_used];
+    if (expert < 0) { return; } // a skipped slot (id -1), whole block: its dst row stays as zeroed by the caller
     const block_q8_1 * y = vy + (int64_t) (slot / direct.y_div)*stride_col_y;
     const int sub = threadIdx.x % LPR;
     const int row = blockIdx.x*(256/LPR) + threadIdx.x / LPR;
