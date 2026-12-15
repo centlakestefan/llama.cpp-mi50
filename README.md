@@ -34,7 +34,7 @@ Measured on 2x MI50 32 GB (PCIe 4.0 x8/x8), Ryzen 9 9900X, ROCm 7.14, tag `mi50-
 Fits on one MI50 (23.3 GB of weights on the GPU). The n-gram engram table
 (`per_layer_token_embd`, 11 GB) stays in host RAM, memory-mapped.
 
-| One MI50 | Stock | mi50 |
+| One MI50 | Stock | This branch |
 |---|---:|---:|
 | Prefill, pp2048 (`-ub 1024`) | 1128 t/s | **1365 t/s** |
 | Decode, tg128 | 75.6 t/s | **78.3 t/s** |
@@ -79,7 +79,7 @@ llama-server -m Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf -ngl 999 -fa on \
 
 ### Qwen3.8-27B — `UD-Q4_K_XL`, both cards with `-sm tensor`
 
-| | Stock | mi50 |
+| | Stock | This branch |
 |---|---:|---:|
 | Prefill, pp2048 | 450 t/s | **619 t/s** |
 | Decode, tg128 | 41.6 t/s | 41.6 t/s |
