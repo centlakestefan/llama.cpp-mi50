@@ -4,6 +4,7 @@
 
 #include "ggml-cuda/allreduce.cuh"
 #include "ggml-cuda/common.cuh"
+#include "ggml-cuda/gcn-q8-gemm.cuh"
 #include "ggml-cuda/graph.cuh"
 #include "ggml-cuda/acc.cuh"
 #include "ggml-cuda/add-id.cuh"
@@ -2385,6 +2386,14 @@ static bool ggml_cuda_mul_mat_id(ggml_backend_cuda_context & ctx, ggml_tensor * 
                 ggml_cuda_mul_mat_vec_f(ctx, src0, src1, ids, dst);
                 return false;
             }
+        }
+
+        // prefill on GCN: K-quant experts grouped by expert on Castagna's v4 GEMM tiles (GGML_CUDA_GCN_KQ_MOE=0 off).
+        // The kernel predates the skipped slots (id -1, #33618) and does not write their rows, so dst is zeroed first.
+        if (!scale_fold && ggml_cuda_gcn_kq_moe_supported(cc, src0, src1, ids, dst)) {
+            CUDA_CHECK(cudaMemsetAsync(dst->data, 0, ggml_nbytes(dst), ctx.stream()));
+            ggml_cuda_gcn_kq_moe(ctx, src0, src1, ids, dst);
+            return false;
         }
 
         if (use_mmq_few) {
