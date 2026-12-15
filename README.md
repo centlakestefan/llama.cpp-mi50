@@ -24,6 +24,70 @@ Each commit message carries its measurements and the tests it passed. The import
 Veloce sources are in one verbatim commit (`ggml-cuda: import Castagna Veloce …`), followed
 by a separate commit with the adaptations, so the origin of every line can be checked.
 
+## Tested models
+
+Measured on 2x MI50 32 GB (PCIe 4.0 x8/x8), Ryzen 9 9900X, ROCm 7.14, tag `mi50-20261215`.
+"Stock" is upstream `master` at the same base commit, built the same way.
+
+### Qwen4-35B-A3B — [unsloth/Qwen4-35B-A3B-GGUF](https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF) `UD-Q4_K_XL`
+
+Fits on one MI50 (23.3 GB of weights on the GPU). The n-gram engram table
+(`per_layer_token_embd`, 11 GB) stays in host RAM, memory-mapped.
+
+| One MI50 | Stock | mi50 |
+|---|---:|---:|
+| Prefill, pp2048 (`-ub 1024`) | 1128 t/s | **1365 t/s** |
+| Decode, tg128 | 75.6 t/s | **78.3 t/s** |
+| Decode through the server with MTP (draft 2), greedy / thinking sampling | 95.7 / 87.9 t/s | **99.4 / 93.9 t/s** |
+
+Decode against context depth (single stream, no MTP), with an f16 and a q8_0 KV cache:
+
+| Depth | 0 | 16k | 64k | 128k | 256k |
+|---|---:|---:|---:|---:|---:|
+| f16 KV | 76.9 | 66.7 | 61.3 | 54.4 | 44.9 |
+| q8_0 KV | 72.0 | 66.3 | 59.8 | 53.3 | 44.1 |
+| q8_0 KV, stock | 71.9 | 58.4 | 37.0 | 23.8 | 13.3 |
+
+Several agents at once (server, no MTP; MTP lowers total throughput under concurrency):
+
+| Concurrent requests | 1 | 2 | 4 | 8 |
+|---|---:|---:|---:|---:|
+| Total decode, one MI50 | 74 | 120 | 169 | 186 t/s |
+| Per request | 76 | 61 | 45 | 25 t/s |
+
+- Context on one card with 8 slots: 256k in total with an f16 KV cache, 384k with q8_0.
+- `-sm tensor` over both cards fits 512k (f16) but adds no throughput, neither for one
+  request nor for several. Two independent servers, one per card, double the throughput
+  (8 requests: 343 t/s in total, 45 t/s each); route each agent to the same server so its
+  prompt cache is reused.
+
+One user, lowest latency:
+
+```sh
+llama-server -m Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf -ngl 999 -fa on \
+    -ot per_layer_token_embd=CPU --jinja -c 131072 \
+    -md mtp-Qwen4-35B-A3B-Q8_0.gguf -ngld 999 --spec-type draft-mtp --spec-draft-n-max 2
+```
+
+Several agents per card (one server per GPU, `HIP_VISIBLE_DEVICES=0` / `1`):
+
+```sh
+llama-server -m Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf -ngl 999 -fa on \
+    -ot per_layer_token_embd=CPU --jinja -np 8 --kv-unified -c 393216 -ctk q8_0 -ctv q8_0 \
+    --cache-ram 2048   # host-RAM prompt cache per server; size it to your RAM
+```
+
+### Qwen3.8-27B — `UD-Q4_K_XL`, both cards with `-sm tensor`
+
+| | Stock | mi50 |
+|---|---:|---:|
+| Prefill, pp2048 | 450 t/s | **619 t/s** |
+| Decode, tg128 | 41.6 t/s | 41.6 t/s |
+
+Castagna Veloce itself still prefills about 8 % faster (676 t/s) and decodes about 5 % faster
+(43.8 t/s) on this model: its P2P all-reduce and its dense decode kernels are not in this
+series yet.
+
 ## Build
 
 ```sh
@@ -33,7 +97,7 @@ cmake --build build -j --target llama-server llama-bench test-backend-ops
 ```
 
 Tested with ROCm 7.14 (`mixa3607/rocm-gfx906:7.14-complete`). Upstream's usage documentation
-applies unchanged: see [README.md](README.md).
+applies unchanged: see [README-org.md](README-org.md), upstream's README.
 
 ## Checks after every sync
 
