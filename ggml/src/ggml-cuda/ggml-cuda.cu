@@ -2379,6 +2379,13 @@ static bool ggml_cuda_mul_mat_id(ggml_backend_cuda_context & ctx, ggml_tensor * 
         // GCN decode (<= 8 tokens): Castagna's K-split row-lane MoE kernels for q4_K / q5_K experts beat MMVQ, whose
         // lanes mostly idle on short expert rows (GGML_CUDA_MOE_ROWLANE=0 off). They predate the skipped slots (id -1):
         // a skipped slot's block returns at once and its dst row keeps the zeros written here.
+        // GCN decode with short expert rows of the types MMVQ idles on (q6_K): the row-lane kernel in mmvq.cu
+        if (!scale_fold && ggml_cuda_gcn_moe_rowlane_supported(cc, src0, src1, ids, dst)) {
+            CUDA_CHECK(cudaMemsetAsync(dst->data, 0, ggml_nbytes(dst), ctx.stream()));
+            ggml_cuda_gcn_moe_rowlane(ctx, src0, src1, ids, dst);
+            return false;
+        }
+
         if (!scale_fold && src1->type == GGML_TYPE_F32 && ggml_cuda_moe_vec_decode_supported(cc, src0, src1, ids, dst)) {
             CUDA_CHECK(cudaMemsetAsync(dst->data, 0, ggml_nbytes(dst), ctx.stream()));
             ggml_cuda_moe_vec(ctx, src0, src1, ids, dst);
