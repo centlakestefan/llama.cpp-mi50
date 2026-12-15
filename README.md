@@ -1,103 +1,57 @@
-# llama.cpp
+# llama.cpp for AMD MI50 / MI60 (gfx906)
 
-![llama.cpp](https://raw.githubusercontent.com/ggml-org/llama-brand/refs/heads/master/logo/svg/cover/llama-cpp/cover-llama-cpp-dark.svg)
+This branch is upstream [llama.cpp](https://github.com/ggml-org/llama.cpp) `master` plus a short
+series of patches for the AMD Instinct MI50 / MI60 (`gfx906`, GCN 5.1, wave64, no matrix cores).
+It is not a separate project: it is rebased onto upstream `master` regularly, and each sync is
+tagged `mi50-YYYYMMDD`. Patches that are small and general enough are meant to go upstream, so
+the series should shrink over time.
 
-<div align="center">
+Everything below is a CUDA/HIP backend change. Every feature can be switched off with an
+environment variable, so a regression after a sync can be isolated without rebuilding.
 
-<b>LLM inference in C/C++</b>
+## What is in the series
 
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](https://opensource.org/licenses/MIT)
-[![Release](https://img.shields.io/github/v/release/ggml-org/llama.cpp?color=brightgreen)](https://github.com/ggml-org/llama.cpp/releases?q=tag:v1)
-[![Nightly](https://img.shields.io/github/v/release/ggml-org/llama.cpp?label=nightly&filter=b*&color=orange)](https://github.com/ggml-org/llama.cpp/releases?q=b)
-[![Server](https://img.shields.io/github/actions/workflow/status/ggml-org/llama.cpp/server.yml?label=Server)](https://github.com/ggml-org/llama.cpp/actions/workflows/server.yml)
-[![Docker](https://img.shields.io/github/actions/workflow/status/ggml-org/llama.cpp/docker.yml?label=Docker)](https://github.com/ggml-org/llama.cpp/actions/workflows/docker.yml)
-[![Winget](https://img.shields.io/github/actions/workflow/status/ggml-org/llama.cpp/winget.yml?label=Winget)](https://github.com/ggml-org/llama.cpp/actions/workflows/winget.yml)
+| Feature | Origin | Switch (default on) | Measured on MI50 |
+|---|---|---|---|
+| GCN Q8_0 / K-quant prefill GEMMs, dense | Castagna Veloce | `GGML_CUDA_GCN_GEMM`, `GGML_CUDA_GCN_KQ` | Qwen3.8-27B TP2 pp2048 450 → 619 t/s |
+| GCN K-quant MoE GEMM, prefill | Castagna Veloce | `GGML_CUDA_GCN_KQ_MOE` | Qwen4-35B-A3B pp2048 1220 → 1365 t/s (1 GPU) |
+| Row-lane MoE decode kernels (q4_K / q5_K experts, ≤ 8 tokens) | Castagna Veloce | `GGML_CUDA_MOE_ROWLANE` | Qwen4 tg +0.3–1 %, pp8 +6–9 % |
+| Row-lane MUL_MAT_ID for short q6_K expert rows | this branch | `GGML_CUDA_GCN_MOE_DOWN` | expert down 25.9 → 14.4 µs, Qwen4 tg +1.8 % |
+| Sparse flash attention for a quantized KV cache at decode | this branch | `GGML_CUDA_GCN_FA_QSPARSE` | Qwen4 q8_0 KV at 128k: 24 → 53 t/s |
+| Skipped expert slots (id -1) in the imported kernels | this branch | – (correctness) | test-backend-ops MUL_MAT_ID 1518/1518 |
 
-[v1.0.0](https://huggingface.co/blog/ggml-org/llama-cpp-v1) / [ggml](https://github.com/ggml-org/ggml) / [ops](https://github.com/ggml-org/llama.cpp/blob/master/docs/ops.md) / [maintainer PRs](https://github.com/ggml-org/llama.cpp/pulls?q=is%3Apr%20is%3Aopen%20draft%3AFalse%20(author%3Asanmai%20OR%20author%3Argerganov%20OR%20author%3AKitaitiMakoto%20OR%20author%3Adanbev%20OR%20author%3Aaldehir%20OR%20author%3Amax-krasnyansky%20OR%20author%3ACISC%20OR%20author%3Aggerganov%20OR%20author%3Aam17an%20OR%20author%3Ajhen0409%20OR%20author%3Abartowski1182%20OR%20author%3Anikwen%20OR%20author%3Ahipudding%20OR%20author%3Aravi9%20OR%20author%3AServeurpersoCom%20OR%20author%3Athelittlefireman%20OR%20author%3Apwilkin%20OR%20author%3Areeselevine%20OR%20author%3Angxson%20OR%20author%3Ajeffbolznv%20OR%20author%3Amarty1885%20OR%20author%3A0cc4m%20OR%20author%3ATitaniumtown%20OR%20author%3Aangt%20OR%20author%3AIMbackK%20OR%20author%3Aarthw%20OR%20author%3AJohannesGaessler%20OR%20author%3AORippler%20OR%20author%3Aruixiang63%20OR%20author%3Axctan%20OR%20author%3AmasterFoad%20OR%20author%3Aallozaur%20OR%20author%3AAndreas-Krebbel%20OR%20author%3Ayomaytk%20OR%20author%3Aaendk%20OR%20author%3Awine99%20OR%20author%3Agaugarg-nv%20OR%20author%3Ataronaeo%20OR%20author%3Aforforever73%20OR%20author%3Achaxu01%20OR%20author%3Alhez%20OR%20author%3AAlekseiNikiforovIBM%20OR%20author%3Anetrunnereve%20OR%20author%3Afairydreaming%20OR%20author%3Aynankani%20OR%20author%3Aanujj)%20sort%3Aupdated-desc) / [dev stats](https://github.com/ggml-org/llama.cpp-dev) / [lib llama API](https://github.com/ggml-org/llama.cpp/issues/9289) / [llama-server REST API](https://github.com/ggml-org/llama.cpp/issues/9291)
+Each commit message carries its measurements and the tests it passed. The imported Castagna
+Veloce sources are in one verbatim commit (`ggml-cuda: import Castagna Veloce …`), followed
+by a separate commit with the adaptations, so the origin of every line can be checked.
 
-</div>
-
-## Description
-
-The main goal of `llama.cpp` is to enable LLM (and MLLM) inference with minimal setup and state-of-the-art performance on a wide range of hardware - locally and in the cloud.
-
-The `llama.cpp` project is built on top of the [ggml](https://github.com/ggml-org/ggml) library.
-
-## Quick start
-
-A few options to get `llama.cpp` installed on your machine:
-
-```bash
-# curl
-curl -LsSf https://llama.app/install.sh | sh
-
-# powershell
-irm https://llama.app/install.ps1 | iex
-```
-
-- Visit https://llama.app and follow the instructions
-- Run with Docker - see our [Docker documentation](docs/docker.md)
-- Download pre-built binaries from the [releases page](https://github.com/ggml-org/llama.cpp/releases)
-- Build from source by cloning this repository - check out [our build guide](docs/build.md)
-
-Once installed:
+## Build
 
 ```sh
-# Download and run a model directly from Hugging Face
-llama cli -hf ggml-org/Qwen3.5-0.8B-GGUF
-
-# Launch OpenAI-compatible API server
-llama serve -hf ggml-org/Qwen3.5-0.8B-GGUF
+cmake -S . -B build -DGGML_HIP=ON -DAMDGPU_TARGETS=gfx906 -DGPU_TARGETS=gfx906 \
+      -DCMAKE_BUILD_TYPE=Release -DGGML_HIP_NO_VMM=ON -DGGML_HIP_GRAPHS=ON -DGGML_CUDA_FA=ON
+cmake --build build -j --target llama-server llama-bench test-backend-ops
 ```
 
-<table align="center">
-    <tr>
-        <td align="center" width=50%>
-            <img width="1310" height="888" alt="VLM session with `llama cli`" src="https://github.com/user-attachments/assets/88726b48-1713-48aa-a525-95a02e78afc4" />
-            <i>VLM session with <b>llama cli</b></i>
-        </td>
-        <td align="center">
-            <img width="1392" height="958" alt="Llama Chat, the built-in chat app, against `llama serve` running Qwen 3.6" src="https://github.com/user-attachments/assets/b402f972-2e32-4def-8771-8d849f08cf2e" />
-            <i>Llama Chat, the built-in chat app, against <b>llama serve</b></i>
-        </td>
-    </tr>
-<table>
+Tested with ROCm 7.14 (`mixa3607/rocm-gfx906:7.14-complete`). Upstream's usage documentation
+applies unchanged: see [README.md](README.md).
 
-## Documentation
+## Checks after every sync
 
-#### Tools
-
-- [cli](tools/cli/README.md)
-- [completion](tools/completion/README.md)
-- [server](tools/server/README.md)
-- [Text-to-speech (TTS) models](docs/multimodal/tts.md)
-- [GBNF grammars](grammars/README.md)
-
-#### Development
-
-- [How to build](docs/build.md)
-- [Running on Docker](docs/docker.md)
-- [Build on Android](docs/android.md)
-- [Multi-GPU usage](docs/multi-gpu.md)
-- [Performance troubleshooting](docs/development/token_generation_performance_tips.md)
-- [GGML tips & tricks](https://github.com/ggml-org/llama.cpp/wiki/GGML-Tips-&-Tricks)
-- [XCFramework](docs/xcframework.md)
-- [Completions](docs/completions.md)
-- [Models](docs/models.md)
-- [Release process](docs/release.md)
-
-## Contributing
-
-- Contributors can open PRs
-- Collaborators will be invited based on contributions
-- Maintainers can push to branches in the `llama.cpp` repo and merge PRs into the `master` branch
-- Any help with managing issues, PRs and projects is very appreciated!
-- Read the [CONTRIBUTING.md](CONTRIBUTING.md) for more information
+1. `test-backend-ops` (MUL_MAT, MUL_MAT_ID, FLASH_ATTN_EXT) on the GPU against the CPU.
+2. KL divergence against stock upstream `master`, with the branch's features on and off.
+3. `llama-bench` and a server run against the previous tag.
 
 ## Acknowledgements
 
-- [yhirose/cpp-httplib](https://github.com/yhirose/cpp-httplib) - Single-header HTTP server, used by `llama-server` - MIT license
-- [google/wuffs](https://github.com/google/wuffs) - Single-file image format decoder, used by multimodal subsystem - Apache 2.0 or MIT license
-- [nlohmann/json](https://github.com/nlohmann/json) - Single-header JSON library, used by various tools/examples - MIT License
-- [mackron/miniaudio](https://github.com/mackron/miniaudio) - Single-header audio format decoder, used by multimodal subsystem - Public domain
-- [sheredom/subprocess.h](https://github.com/sheredom/subprocess.h) - Single-header process launching solution for C and C++ - Public domain
+- [llama.cpp and ggml](https://github.com/ggml-org/llama.cpp), the base of everything here.
+- [Castagna Veloce](https://github.com/benpeterson40/castagna-veloce) (`benpeterson40`) for the
+  GCN K-quant prefill GEMMs, the expert-grouped MoE GEMM and the row-lane MoE decode kernels,
+  imported from 3483d46 (MIT, Copyright (c) 2026 Ben Peterson).
+- [Unsloth](https://huggingface.co/unsloth) for the Qwen4-35B-A3B GGUFs and the MTP draft head
+  used for testing.
+
+## AI assistance
+
+Parts of this branch (the ports, adaptations, new kernels and measurements) were made with the
+help of Claude (Anthropic); those commits carry a `Co-Authored-By: Claude` trailer. All changes
+were reviewed and tested on MI50 hardware before being committed.
