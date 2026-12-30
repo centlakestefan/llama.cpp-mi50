@@ -1213,7 +1213,16 @@ static best_fattn_kernel ggml_cuda_get_best_fattn_kernel(const int device, const
 #else
             const bool sparse_rows = false;
 #endif // GGML_USE_HIP
-            if (Q->ne[1] <= 2 && !sparse_rows) {
+            // A quantized K/V cache with a high GQA ratio (e.g. Mistral 5 Nano: 16 Q heads per KV head): the tile kernel
+            // packs all Q heads of a KV head into one block, the vec kernel runs them separately and reads the cache once
+            // per Q head. Converting K/V to f16 for the tile kernel is cheaper, also without a sparse mask.
+            static const bool qtile_enabled = [] {
+                const char * env = getenv("GGML_CUDA_GCN_FA_QTILE");
+                return env == nullptr || atoi(env) != 0;
+            }();
+            const bool qtile = qtile_enabled && GGML_CUDA_CC_IS_GCN(cc) && gqa_opt_applies && gqa_ratio >= 8 &&
+                tile_kernel == BEST_FATTN_KERNEL_TILE;
+            if (Q->ne[1] <= 2 && !sparse_rows && !qtile) {
                 return BEST_FATTN_KERNEL_VEC;
             }
         }
